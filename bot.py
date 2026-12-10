@@ -416,7 +416,7 @@ async def admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         [InlineKeyboardButton("👥 Список игроков", callback_data="admin_players")],
         [InlineKeyboardButton("👤 Показать список мне", callback_data="admin_private")],
         [InlineKeyboardButton("📢 Показать список в группе", callback_data="admin_group")],
-        [InlineKeyboardButton("🎁 Кто кому дарит", callback_data="admin_pairs")],
+        [InlineKeyboardButton("🎁 Кому они дарят", callback_data="admin_pairs")],
         [InlineKeyboardButton("🎲 Составить пары заново", callback_data="admin_shuffle")],
         [InlineKeyboardButton("✏️ Изменить пару", callback_data="admin_edit")],
         [InlineKeyboardButton("🗑 Удалить участника", callback_data="admin_remove")],
@@ -501,7 +501,7 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     elif query.data == "admin_back":
         keyboard = [[InlineKeyboardButton("👥 Список игроков", callback_data="admin_players")],
                     [InlineKeyboardButton("🗑 Удалить участника", callback_data="admin_remove")],
-                    [InlineKeyboardButton("🎁 Кто кому дарит", callback_data="admin_pairs")]]
+                    [InlineKeyboardButton("🎁 Кому они дарят", callback_data="admin_pairs")]]
         await query.edit_message_text("🎅 Админ-меню Санты:", reply_markup=InlineKeyboardMarkup(keyboard))
 
 
