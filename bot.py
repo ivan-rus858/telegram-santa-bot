@@ -242,6 +242,20 @@ async def add_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             save_pairs(pairs)
             await update.message.reply_text(f"✅ Назначение сохранено: @{giver_username} дарит @{recipient_username} 🎁")
             return
+        if "," not in participant_text and " дарит " not in participant_text.casefold():
+            usernames = re.findall(r"@?[A-Za-z0-9_]{3,32}", participant_text)
+            participants = load_participants()
+            known = {p["username"].lstrip("@").casefold() for p in participants}
+            added = []
+            for username in usernames:
+                username = username.lstrip("@")
+                if username.casefold() not in known:
+                    participants.append({"nickname": username, "username": "@" + username})
+                    known.add(username.casefold())
+                    added.append("@" + username)
+            save_participants(participants)
+            await update.message.reply_text(f"✅ Добавлено игроков: {len(added)}\n" + ("\n".join(added) if added else "Все уже были в списке."))
+            return
         update.message.text = participant_text
         await add_participants(update, context)
     else:
