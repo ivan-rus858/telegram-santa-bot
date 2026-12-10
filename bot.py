@@ -275,8 +275,11 @@ async def make_pairs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if len(participants) < 2:
         await update.message.reply_text("🎅 Для волшебной жеребьёвки нужно минимум два участника.")
         return
-    random.shuffle(participants)
-    pairs = [participants[i : i + 2] for i in range(0, len(participants) - 1, 2)]
+    fixed_pairs = [pair for pair in load_pairs() if len(pair) == 2]
+    fixed_users = {p["username"].lstrip("@").casefold() for pair in fixed_pairs for p in pair}
+    free_participants = [p for p in participants if p["username"].lstrip("@").casefold() not in fixed_users]
+    random.shuffle(free_participants)
+    pairs = fixed_pairs + [free_participants[i : i + 2] for i in range(0, len(free_participants) - 1, 2)]
     save_pairs(pairs)
     text = "🎄✨ Праздничные пары готовы! ✨🎄\n\n" + "\n".join(
         f"🎁 {i}. {display(pair[0])} ↔ {display(pair[1])}" for i, pair in enumerate(pairs, 1)
@@ -408,8 +411,11 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         if len(participants) < 2:
             await query.message.reply_text("Нужно минимум два игрока.")
         else:
-            random.shuffle(participants)
-            pairs = [participants[i:i + 2] for i in range(0, len(participants) - 1, 2)]
+            fixed_pairs = [pair for pair in load_pairs() if len(pair) == 2]
+            fixed_users = {p["username"].lstrip("@").casefold() for pair in fixed_pairs for p in pair}
+            free_participants = [p for p in participants if p["username"].lstrip("@").casefold() not in fixed_users]
+            random.shuffle(free_participants)
+            pairs = fixed_pairs + [free_participants[i:i + 2] for i in range(0, len(free_participants) - 1, 2)]
             save_pairs(pairs)
             await query.message.reply_text("🎲 Пары составлены заново:\n" + pairs_text(pairs))
     elif query.data == "admin_edit":
