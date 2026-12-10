@@ -263,6 +263,15 @@ async def add_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     text = update.message.text.strip()
     participant_text = text[4:].strip() if text.startswith("/add") else text[2:].strip()
     if participant_text:
+        assignment_lines = [line.strip() for line in participant_text.splitlines() if line.strip()]
+        if len(assignment_lines) > 1 and all(" дарит " in line.casefold() for line in assignment_lines):
+            for line in assignment_lines:
+                original_text = update.message.text
+                update.message.text = "/+ " + line
+                await add_command(update, context)
+                update.message.text = original_text
+            await update.message.reply_text(f"✅ Восстановлено назначений: {len(assignment_lines)} 🎁")
+            return
         assignment = re.fullmatch(r"(@?\S+)\s+дарит\s+(@?\S+)", participant_text, re.IGNORECASE)
         if assignment:
             giver_username = assignment.group(1).lstrip("@")
