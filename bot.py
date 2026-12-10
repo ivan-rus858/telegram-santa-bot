@@ -272,7 +272,7 @@ async def add_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 update.message.text = original_text
             await update.message.reply_text(f"✅ Восстановлено назначений: {len(assignment_lines)} 🎁")
             return
-        assignment = re.fullmatch(r"(@?\S+)\s+дарит\s+(@?\S+)", participant_text, re.IGNORECASE)
+        assignment = re.search(r"@?([A-Za-z0-9_]{3,32}).*?\s+дарит\s+.*?@?([A-Za-z0-9_]{3,32})", participant_text, re.IGNORECASE)
         if assignment:
             giver_username = assignment.group(1).lstrip("@")
             recipient_username = assignment.group(2).lstrip("@")
