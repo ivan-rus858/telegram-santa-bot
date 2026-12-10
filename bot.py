@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import random
+import re
 from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -196,6 +197,27 @@ async def add_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     text = update.message.text.strip()
     participant_text = text[4:].strip() if text.startswith("/add") else text[2:].strip()
     if participant_text:
+        assignment = re.fullmatch(r"(@?\S+)\s+дарит\s+(@?\S+)", participant_text, re.IGNORECASE)
+        if assignment:
+            giver_username = assignment.group(1).lstrip("@")
+            recipient_username = assignment.group(2).lstrip("@")
+            participants = load_participants()
+            known = {p["username"].lstrip("@").casefold() for p in participants}
+            for username in (giver_username, recipient_username):
+                if username.casefold() not in known:
+                    participants.append({"nickname": username, "username": "@" + username})
+                    known.add(username.casefold())
+            save_participants(participants)
+            pairs = [pair for pair in load_pairs() if not any(
+                p["username"].lstrip("@").casefold() in {giver_username.casefold(), recipient_username.casefold()}
+                for p in pair
+            )]
+            giver = next(p for p in participants if p["username"].lstrip("@").casefold() == giver_username.casefold())
+            recipient = next(p for p in participants if p["username"].lstrip("@").casefold() == recipient_username.casefold())
+            pairs.append([giver, recipient])
+            save_pairs(pairs)
+            await update.message.reply_text(f"✅ Назначение сохранено: @{giver_username} дарит @{recipient_username} 🎁")
+            return
         update.message.text = participant_text
         await add_participants(update, context)
     else:
@@ -438,3 +460,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
