@@ -15,6 +15,7 @@ DATA_FILE = Path(os.getenv("DATA_FILE", "participants.json"))
 ADMINS_FILE = Path("admins.json")
 PAIRS_FILE = Path("pairs.json")
 CONFIG_FILE = Path("bot_config.json")
+ADMIN_PAGE_SIZE = 5
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 
@@ -107,6 +108,29 @@ def pairs_text(pairs: list[list[dict[str, str]]]) -> str:
         for i, pair in enumerate(pairs, 1)
         if len(pair) == 2
     )
+
+
+def players_keyboard(page: int, remove_mode: bool = False) -> tuple[str, InlineKeyboardMarkup]:
+    participants = load_participants()
+    total_pages = max(1, (len(participants) + ADMIN_PAGE_SIZE - 1) // ADMIN_PAGE_SIZE)
+    page = max(0, min(page, total_pages - 1))
+    start = page * ADMIN_PAGE_SIZE
+    current = participants[start:start + ADMIN_PAGE_SIZE]
+    title = "🗑 Выбери участника для удаления:" if remove_mode else "👥 Список игроков:"
+    text = title + f"\nСтраница {page + 1}/{total_pages}\n\n"
+    text += "\n".join(f"{start + i + 1}. {display(p)}" for i, p in enumerate(current)) or "список пуст"
+    keyboard = []
+    if remove_mode:
+        keyboard += [[InlineKeyboardButton(f"🗑 {p['nickname']} (@{p['username'].lstrip('@')})", callback_data=f"admin_remove_user:{p['username'].lstrip('@')}")] for p in current]
+    navigation = []
+    if page > 0:
+        navigation.append(InlineKeyboardButton("⬆️ Вверх", callback_data=f"admin_players_page:{page - 1}:{int(remove_mode)}"))
+    if page < total_pages - 1:
+        navigation.append(InlineKeyboardButton("⬇️ Вниз", callback_data=f"admin_players_page:{page + 1}:{int(remove_mode)}"))
+    if navigation:
+        keyboard.append(navigation)
+    keyboard.append([InlineKeyboardButton("🔙 В админ-меню", callback_data="admin_back")])
+    return text, InlineKeyboardMarkup(keyboard)
 
 
 def is_admin(update: Update) -> bool:
@@ -362,9 +386,12 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         text += "\n".join("• @" + x for x in admins) if admins else "пока нет"
         await query.message.reply_text(text)
     elif query.data == "admin_players":
-        participants = load_participants()
-        text = "👥 Игроки:\n" + ("\n".join(f"{i}. {display(p)}" for i, p in enumerate(participants, 1)) if participants else "список пуст")
-        await query.message.reply_text(text)
+        text, keyboard = players_keyboard(0)
+        await query.message.reply_text(text, reply_markup=keyboard)
+    elif query.data.startswith("admin_players_page:"):
+        _, page, mode = query.data.split(":")
+        text, keyboard = players_keyboard(int(page), bool(int(mode)))
+        await query.edit_message_text(text, reply_markup=keyboard)
     elif query.data == "admin_private":
         participants = load_participants()
         text = "👤 Список игроков лично для администратора:\n" + ("\n".join(f"{i}. {display(p)}" for i, p in enumerate(participants, 1)) if participants else "список пуст")
@@ -389,8 +416,25 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         context.user_data["waiting_pair_edit"] = True
         await query.message.reply_text("✏️ Отправь двух игроков одной строкой:\nник1, юз1 ↔ ник2, юз2")
     elif query.data == "admin_remove":
-        context.user_data["waiting_remove_participant"] = True
-        await query.message.reply_text("🗑 Отправь username участника для удаления, например @username")
+        text, keyboard = players_keyboard(0, remove_mode=True)
+        await query.message.reply_text(text, reply_markup=keyboard)
+    elif query.data.startswith("admin_remove_user:"):
+        username = query.data.split(":", 1)[1].casefold()
+        participants = load_participants()
+        remaining = [p for p in participants if p["username"].lstrip("@").casefold() != username]
+        if len(remaining) == len(participants):
+            await query.answer("Участник уже удалён", show_alert=True)
+        else:
+            save_participants(remaining)
+            save_pairs([pair for pair in load_pairs() if all(x["username"].lstrip("@").casefold() != username for x in pair)])
+            await query.answer("Участник удалён")
+            text, keyboard = players_keyboard(0, remove_mode=True)
+            await query.edit_message_text(text, reply_markup=keyboard)
+    elif query.data == "admin_back":
+        keyboard = [[InlineKeyboardButton("👥 Список игроков", callback_data="admin_players")],
+                    [InlineKeyboardButton("🗑 Удалить участника", callback_data="admin_remove")],
+                    [InlineKeyboardButton("🎁 Кто кому дарит", callback_data="admin_pairs")]]
+        await query.edit_message_text("🎅 Админ-меню Санты:", reply_markup=InlineKeyboardMarkup(keyboard))
 
 
 async def route_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
