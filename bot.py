@@ -14,6 +14,7 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 DATA_FILE = Path(os.getenv("DATA_FILE", "participants.json"))
 ADMINS_FILE = Path("admins.json")
 PAIRS_FILE = Path("pairs.json")
+ASSIGNMENTS_FILE = Path("assignments.json")
 CONFIG_FILE = Path("bot_config.json")
 ADMIN_PAGE_SIZE = 5
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -74,6 +75,45 @@ def load_pairs() -> list[list[dict[str, str]]]:
 
 def save_pairs(pairs: list[list[dict[str, str]]]) -> None:
     PAIRS_FILE.write_text(json.dumps(pairs, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_assignments() -> list[dict[str, dict[str, str]]]:
+    if not ASSIGNMENTS_FILE.exists():
+        return []
+    try:
+        data = json.loads(ASSIGNMENTS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def save_assignments(assignments: list[dict[str, dict[str, str]]]) -> None:
+    ASSIGNMENTS_FILE.write_text(json.dumps(assignments, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def assignment_text(assignments: list[dict[str, dict[str, str]]]) -> str:
+    if not assignments:
+        return "📭 Назначения ещё не созданы."
+    return "\n".join(f"🎁 {i}. {display(a['giver'])} дарит {display(a['recipient'])}" for i, a in enumerate(assignments, 1))
+
+
+def create_assignments(participants: list[dict[str, str]]) -> list[dict[str, dict[str, str]]]:
+    """Сохраняет ручные назначения и случайно распределяет остальных без самоподарков."""
+    fixed = load_assignments()
+    by_user = {p["username"].lstrip("@").casefold(): p for p in participants}
+    valid_fixed = [a for a in fixed if a.get("giver", {}).get("username", "").lstrip("@").casefold() in by_user
+                   and a.get("recipient", {}).get("username", "").lstrip("@").casefold() in by_user]
+    fixed_givers = {a["giver"]["username"].lstrip("@").casefold() for a in valid_fixed}
+    fixed_recipients = {a["recipient"]["username"].lstrip("@").casefold() for a in valid_fixed}
+    free_givers = [p for p in participants if p["username"].lstrip("@").casefold() not in fixed_givers]
+    free_recipients = [p for p in participants if p["username"].lstrip("@").casefold() not in fixed_recipients]
+    for _ in range(1000):
+        random.shuffle(free_recipients)
+        if all(g["username"].lstrip("@").casefold() != r["username"].lstrip("@").casefold() for g, r in zip(free_givers, free_recipients)):
+            generated = valid_fixed + [{"giver": g, "recipient": r} for g, r in zip(free_givers, free_recipients)]
+            save_assignments(generated)
+            return generated
+    raise ValueError("Не удалось составить пары без самоподарка. Добавьте больше участников или измените ручное назначение.")
 
 
 def load_config() -> dict:
@@ -240,6 +280,9 @@ async def add_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             recipient = next(p for p in participants if p["username"].lstrip("@").casefold() == recipient_username.casefold())
             pairs.append([giver, recipient])
             save_pairs(pairs)
+            assignments = [a for a in load_assignments() if a.get("giver", {}).get("username", "").lstrip("@").casefold() != giver_username.casefold()]
+            assignments.append({"giver": giver, "recipient": recipient})
+            save_assignments(assignments)
             await update.message.reply_text(f"✅ Назначение сохранено: @{giver_username} дарит @{recipient_username} 🎁")
             return
         if "," not in participant_text and " дарит " not in participant_text.casefold():
@@ -289,18 +332,13 @@ async def make_pairs(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if len(participants) < 2:
         await update.message.reply_text("🎅 Для волшебной жеребьёвки нужно минимум два участника.")
         return
-    fixed_pairs = [pair for pair in load_pairs() if len(pair) == 2]
-    fixed_users = {p["username"].lstrip("@").casefold() for pair in fixed_pairs for p in pair}
-    free_participants = [p for p in participants if p["username"].lstrip("@").casefold() not in fixed_users]
-    random.shuffle(free_participants)
-    pairs = fixed_pairs + [free_participants[i : i + 2] for i in range(0, len(free_participants) - 1, 2)]
-    save_pairs(pairs)
-    text = "🎄✨ Праздничные пары готовы! ✨🎄\n\n" + "\n".join(
-        f"🎁 {i}. {display(pair[0])} ↔ {display(pair[1])}" for i, pair in enumerate(pairs, 1)
-    )
-    if len(participants) % 2:
-        text += f"\n\n🦌 Пока без пары: {display(participants[-1])}"
-    text += "\n\n🎅 Хо-хо-хо! Пусть подарки принесут радость!"
+    try:
+        assignments = create_assignments(participants)
+    except ValueError as exc:
+        await update.message.reply_text(f"⚠️ {exc}")
+        return
+    text = "🎄✨ Тайные подарки распределены! ✨🎄\n\n" + assignment_text(assignments)
+    text += "\n\n🎅 Никто не дарит сам себе, а ручные назначения сохранены!"
     await update.message.reply_text(text)
 
 
@@ -312,6 +350,7 @@ async def clear(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     save_participants([])
     save_pairs([])
+    save_assignments([])
     await update.message.reply_text("🧹🎄 Санта очистил праздничный список. Можно начинать новый розыгрыш!")
 
 
@@ -343,15 +382,14 @@ async def my_gift(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not person:
         await update.message.reply_text("🎄 Тебя пока нет в списке участников. Попроси администратора добавить тебя.")
         return
-    pairs = load_pairs()
-    pair = next((pair for pair in pairs if any(p["username"].lstrip("@").casefold() == username for p in pair)), None)
-    if not pair or len(pair) != 2:
+    assignments = load_assignments()
+    assignment = next((a for a in assignments if a.get("giver", {}).get("username", "").lstrip("@").casefold() == username), None)
+    if not assignment:
         await update.message.reply_text("🎅 Ты есть в списке, но пары ещё не составлены.")
         return
-    recipient = next(p for p in pair if p["username"].lstrip("@").casefold() != username)
     await update.message.reply_text(
         f"🎁 Ты есть в списке участников!\n\n"
-        f"Ты даришь подарок: {display(recipient)}\n\n"
+        f"Ты даришь подарок: {display(assignment['recipient'])}\n\n"
         "🤫 Никому не показывай этот секрет!"
     )
 
@@ -419,19 +457,17 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         text = "📢 Список игроков в группе:\n" + ("\n".join(f"{i}. {display(p)}" for i, p in enumerate(participants, 1)) if participants else "список пуст")
         await query.message.reply_text(text)
     elif query.data == "admin_pairs":
-        await query.message.reply_text("🎁 Текущие назначения:\n" + pairs_text(load_pairs()))
+        await query.message.reply_text("🎁 Кто кому дарит:\n" + assignment_text(load_assignments()))
     elif query.data == "admin_shuffle":
         participants = load_participants()
         if len(participants) < 2:
             await query.message.reply_text("Нужно минимум два игрока.")
         else:
-            fixed_pairs = [pair for pair in load_pairs() if len(pair) == 2]
-            fixed_users = {p["username"].lstrip("@").casefold() for pair in fixed_pairs for p in pair}
-            free_participants = [p for p in participants if p["username"].lstrip("@").casefold() not in fixed_users]
-            random.shuffle(free_participants)
-            pairs = fixed_pairs + [free_participants[i:i + 2] for i in range(0, len(free_participants) - 1, 2)]
-            save_pairs(pairs)
-            await query.message.reply_text("🎲 Пары составлены заново:\n" + pairs_text(pairs))
+            try:
+                assignments = create_assignments(participants)
+                await query.message.reply_text("🎲 Назначения обновлены:\n" + assignment_text(assignments))
+            except ValueError as exc:
+                await query.message.reply_text(f"⚠️ {exc}")
     elif query.data == "admin_edit":
         context.user_data["waiting_pair_edit"] = True
         await query.message.reply_text("✏️ Отправь двух игроков одной строкой:\nник1, юз1 ↔ ник2, юз2")
@@ -483,6 +519,9 @@ async def route_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         pairs = [pair for pair in load_pairs() if not any(x["username"].casefold() in {p1["username"].casefold(), p2["username"].casefold()} for x in pair)]
         pairs.append([p1, p2])
         save_pairs(pairs)
+        assignments = [a for a in load_assignments() if a.get("giver", {}).get("username", "").lstrip("@").casefold() != p1["username"].lstrip("@").casefold()]
+        assignments.append({"giver": p1, "recipient": p2})
+        save_assignments(assignments)
         await update.message.reply_text("✅ Пара изменена:\n" + pairs_text(pairs))
         return
     if context.user_data.pop("waiting_admin_username", False):
