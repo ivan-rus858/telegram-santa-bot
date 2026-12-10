@@ -263,8 +263,9 @@ async def add_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     text = update.message.text.strip()
     participant_text = text[4:].strip() if text.startswith("/add") else text[2:].strip()
     if participant_text:
-        assignment_lines = [line.strip() for line in participant_text.splitlines() if line.strip()]
-        if len(assignment_lines) > 1 and all(" дарит " in line.casefold() for line in assignment_lines):
+        assignment_lines = [line.strip().rstrip("\\") for line in participant_text.splitlines() if line.strip()]
+        assignment_lines = [line for line in assignment_lines if re.search(r"@?[A-Za-z0-9_]{3,32}.*?\s+дарит\s+.*?@?[A-Za-z0-9_]{3,32}", line, re.IGNORECASE)]
+        if len(assignment_lines) > 1:
             for line in assignment_lines:
                 original_text = update.message.text
                 update.message.text = "/+ " + line
