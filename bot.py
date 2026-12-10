@@ -11,11 +11,13 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 
-DATA_FILE = Path(os.getenv("DATA_FILE", "participants.json"))
-ADMINS_FILE = Path("admins.json")
-PAIRS_FILE = Path("pairs.json")
-ASSIGNMENTS_FILE = Path("assignments.json")
-CONFIG_FILE = Path("bot_config.json")
+STORAGE_DIR = Path(os.getenv("RAILWAY_VOLUME_MOUNT_PATH", "."))
+STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+DATA_FILE = STORAGE_DIR / "participants.json"
+ADMINS_FILE = STORAGE_DIR / "admins.json"
+PAIRS_FILE = STORAGE_DIR / "pairs.json"
+ASSIGNMENTS_FILE = STORAGE_DIR / "assignments.json"
+CONFIG_FILE = STORAGE_DIR / "bot_config.json"
 ADMIN_PAGE_SIZE = 5
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
