@@ -469,7 +469,12 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         text = "📢 Список игроков в группе:\n" + ("\n".join(f"{i}. {display(p)}" for i, p in enumerate(participants, 1)) if participants else "список пуст")
         await query.message.reply_text(text)
     elif query.data == "admin_pairs":
-        await query.message.reply_text("🎁 Кто кому дарит:\n" + assignment_text(load_assignments()))
+        participants = load_participants()
+        try:
+            assignments = load_assignments() or create_assignments(participants)
+            await query.message.reply_text("🎁 Итоговый список: кто кому дарит\n\n" + assignment_text(assignments))
+        except ValueError as exc:
+            await query.message.reply_text(f"⚠️ {exc}")
     elif query.data == "admin_shuffle":
         participants = load_participants()
         if len(participants) < 2:
