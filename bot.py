@@ -467,7 +467,7 @@ async def admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         [InlineKeyboardButton("👥 Список игроков", callback_data="admin_players")],
         [InlineKeyboardButton("👤 Показать список мне", callback_data="admin_private")],
         [InlineKeyboardButton("📢 Показать список в группе", callback_data="admin_group")],
-        [InlineKeyboardButton("🎁 Кому они дарят", callback_data="admin_pairs")],
+        [InlineKeyboardButton("🎁 Полный список", callback_data="admin_overview")],
         [InlineKeyboardButton("🎲 Составить пары заново", callback_data="admin_shuffle")],
         [InlineKeyboardButton("✏️ Изменить пару", callback_data="admin_edit")],
         [InlineKeyboardButton("🗑 Удалить участника", callback_data="admin_remove")],
@@ -519,7 +519,7 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         participants = load_participants()
         text = "📢 Список игроков в группе:\n" + ("\n".join(f"{i}. {display(p)}" for i, p in enumerate(participants, 1)) if participants else "список пуст")
         await query.message.reply_text(text)
-    elif query.data == "admin_pairs":
+    elif query.data in {"admin_pairs", "admin_overview"}:
         participants = load_participants()
         try:
             assignments = load_assignments() or create_assignments(participants)
@@ -557,8 +557,20 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     elif query.data == "admin_back":
         keyboard = [[InlineKeyboardButton("👥 Список игроков", callback_data="admin_players")],
                     [InlineKeyboardButton("🗑 Удалить участника", callback_data="admin_remove")],
-                    [InlineKeyboardButton("🎁 Кому они дарят", callback_data="admin_pairs")]]
+                    [InlineKeyboardButton("🎁 Полный список", callback_data="admin_overview")]]
         await query.edit_message_text("🎅 Админ-меню Санты:", reply_markup=InlineKeyboardMarkup(keyboard))
+
+
+async def admin_overview_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update):
+        await update.message.reply_text("⛔ Эта команда доступна только администратору.")
+        return
+    participants = load_participants()
+    try:
+        assignments = create_assignments(participants)
+        await update.message.reply_text("🎁 Полный список подарков:\n\n" + assignment_overview(assignments))
+    except ValueError as exc:
+        await update.message.reply_text(f"⚠️ {exc}")
 
 
 async def route_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -623,6 +635,7 @@ def main() -> None:
     app.add_handler(CommandHandler("mygift", my_gift))
     app.add_handler(CommandHandler("add", add_command))
     app.add_handler(CommandHandler("admin", admin_menu))
+    app.add_handler(CommandHandler("who", admin_overview_command))
     app.add_handler(CallbackQueryHandler(admin_button, pattern="^admin_"))
     app.add_handler(MessageHandler(filters.Regex(r"^/\+"), add_command))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, route_text))
