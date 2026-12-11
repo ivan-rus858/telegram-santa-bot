@@ -145,6 +145,22 @@ def assignment_overview(assignments: list[dict[str, dict[str, str]]]) -> str:
     return "\n\n".join(rows) if rows else "📭 Назначения ещё не созданы."
 
 
+async def send_long_message(target, text: str) -> None:
+    """Telegram ограничивает одно сообщение 4096 символами."""
+    limit = 3800
+    while text:
+        if len(text) <= limit:
+            await target.reply_text(text)
+            break
+        cut = text.rfind("\n\n", 0, limit)
+        if cut < 1:
+            cut = text.rfind("\n", 0, limit)
+        if cut < 1:
+            cut = limit
+        await target.reply_text(text[:cut])
+        text = text[cut:].lstrip()
+
+
 def create_assignments(participants: list[dict[str, str]]) -> list[dict[str, dict[str, str]]]:
     """Сохраняет ручные назначения и случайно распределяет остальных без самоподарков."""
     fixed = load_assignments()
@@ -526,7 +542,7 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         participants = load_participants()
         try:
             assignments = load_assignments() or create_assignments(participants)
-            await query.message.reply_text("🎁 Полный список подарков:\n\n" + assignment_overview(assignments))
+            await send_long_message(query.message, "🎁 Полный список подарков:\n\n" + assignment_overview(assignments))
         except ValueError as exc:
             await query.message.reply_text(f"⚠️ {exc}")
     elif query.data == "admin_shuffle":
@@ -571,7 +587,7 @@ async def admin_overview_command(update: Update, context: ContextTypes.DEFAULT_T
     participants = load_participants()
     try:
         assignments = create_assignments(participants)
-        await update.message.reply_text("🎁 Полный список подарков:\n\n" + assignment_overview(assignments))
+        await send_long_message(update.message, "🎁 Полный список подарков:\n\n" + assignment_overview(assignments))
     except ValueError as exc:
         await update.message.reply_text(f"⚠️ {exc}")
 
