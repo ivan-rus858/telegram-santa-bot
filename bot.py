@@ -264,6 +264,11 @@ def display(person: dict[str, str]) -> str:
     return f"{person['nickname']}, {person['username']}"
 
 
+def contains_username(person: dict[str, str], username: str) -> bool:
+    target = username.lstrip("@").casefold()
+    return target in str(person.get("username", "")).lstrip("@").casefold() or target in str(person.get("nickname", "")).casefold()
+
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not allowed_thread(update):
         return
@@ -399,7 +404,7 @@ async def remove_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     remove_set = {x.casefold() for x in usernames}
     participants = load_participants()
-    remaining = [p for p in participants if p["username"].lstrip("@").casefold() not in remove_set]
+    remaining = [p for p in participants if not any(contains_username(p, username) for username in remove_set)]
     removed = len(participants) - len(remaining)
     save_participants(remaining)
     save_assignments([a for a in load_assignments() if a["giver"]["username"].lstrip("@").casefold() not in remove_set and a["recipient"]["username"].lstrip("@").casefold() not in remove_set])
@@ -621,7 +626,7 @@ async def route_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if context.user_data.pop("waiting_remove_participant", False):
         username = update.message.text.strip().lstrip("@").casefold()
         participants = load_participants()
-        remaining = [p for p in participants if p["username"].lstrip("@").casefold() != username]
+        remaining = [p for p in participants if not contains_username(p, username)]
         if len(remaining) == len(participants):
             await update.message.reply_text("⚠️ Участник с таким username не найден.")
         else:
