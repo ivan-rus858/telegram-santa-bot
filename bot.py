@@ -262,7 +262,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
     await update.message.reply_text(text)
     if update.effective_chat.type == "private":
-        await my_gift(update, context)
+        if is_admin(update):
+            await admin_overview_command(update, context)
+        else:
+            await my_gift(update, context)
 
 
 async def add_participants(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
