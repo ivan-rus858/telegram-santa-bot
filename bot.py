@@ -426,7 +426,12 @@ async def my_gift(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not person:
         await update.message.reply_text("🎄 Тебя пока нет в списке участников. Попроси администратора добавить тебя.")
         return
-    assignments = load_assignments()
+    try:
+        # Каждый новый игрок добавляется в жеребьёвку, а ручные назначения сохраняются.
+        assignments = create_assignments(participants)
+    except ValueError as exc:
+        await update.message.reply_text(f"⚠️ {exc}")
+        return
     assignment = next((a for a in assignments if a.get("giver", {}).get("username", "").lstrip("@").casefold() == username), None)
     if not assignment:
         await update.message.reply_text("🎅 Ты есть в списке, но пары ещё не составлены.")
