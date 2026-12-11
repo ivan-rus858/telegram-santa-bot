@@ -383,6 +383,25 @@ async def add_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await update.message.reply_text("🎁 Напиши участника следующей строкой в формате:\nник, юз")
 
 
+async def remove_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not is_admin(update):
+        await update.message.reply_text("🎅 Удалять игроков может только администратор.")
+        return
+    raw = update.message.text[2:].strip()
+    usernames = [x.lstrip("@") for x in re.findall(r"@?[A-Za-z0-9_]{3,32}", raw)]
+    if not usernames:
+        await update.message.reply_text("🗑 Формат: /- @username")
+        return
+    remove_set = {x.casefold() for x in usernames}
+    participants = load_participants()
+    remaining = [p for p in participants if p["username"].lstrip("@").casefold() not in remove_set]
+    removed = len(participants) - len(remaining)
+    save_participants(remaining)
+    save_assignments([a for a in load_assignments() if a["giver"]["username"].lstrip("@").casefold() not in remove_set and a["recipient"]["username"].lstrip("@").casefold() not in remove_set])
+    save_pairs([pair for pair in load_pairs() if all(x["username"].lstrip("@").casefold() not in remove_set for x in pair)])
+    await update.message.reply_text(f"🗑 Удалено игроков: {removed}")
+
+
 async def list_participants(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not allowed_thread(update):
         return
@@ -657,6 +676,7 @@ def main() -> None:
     app.add_handler(CommandHandler("who", admin_overview_command))
     app.add_handler(CallbackQueryHandler(admin_button, pattern="^admin_"))
     app.add_handler(MessageHandler(filters.Regex(r"^/\+"), add_command))
+    app.add_handler(MessageHandler(filters.Regex(r"^/-"), remove_command))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, route_text))
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
