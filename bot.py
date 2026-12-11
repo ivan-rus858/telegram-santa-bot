@@ -593,6 +593,7 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             await query.answer("Участник уже удалён", show_alert=True)
         else:
             save_participants(remaining)
+            save_assignments([a for a in load_assignments() if all(x["username"].lstrip("@").casefold() != username for x in (a["giver"], a["recipient"]))])
             save_pairs([pair for pair in load_pairs() if all(x["username"].lstrip("@").casefold() != username for x in pair)])
             await query.answer("Участник удалён")
             text, keyboard = players_keyboard(0, remove_mode=True)
@@ -625,6 +626,7 @@ async def route_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             await update.message.reply_text("⚠️ Участник с таким username не найден.")
         else:
             save_participants(remaining)
+            save_assignments([a for a in load_assignments() if all(x["username"].lstrip("@").casefold() != username for x in (a["giver"], a["recipient"]))])
             save_pairs([pair for pair in load_pairs() if all(x["username"].lstrip("@").casefold() != username for x in pair)])
             await update.message.reply_text(f"✅ Участник @{username} удалён из списка.")
         return
