@@ -19,6 +19,38 @@ PAIRS_FILE = STORAGE_DIR / "pairs.json"
 ASSIGNMENTS_FILE = STORAGE_DIR / "assignments.json"
 CONFIG_FILE = STORAGE_DIR / "bot_config.json"
 ADMIN_PAGE_SIZE = 5
+GIFT_PHRASES = [
+    "🎁 Твоя тайная миссия — подарить подарок игроку {recipient}",
+    "🍀 Твой счастливчик — {recipient}",
+    "🎄 Тебе выпал игрок: {recipient}",
+    "🛍️ Пора готовить подарок для {recipient}",
+    "🎯 Твоя цель найдена: {recipient}",
+    "🧝 Эльфы назначили тебе {recipient}",
+    "🤫 Секретное задание — порадовать {recipient}",
+    "🎁 Твой получатель подарка — {recipient}",
+    "🔔 Колокольчики подсказали: даришь {recipient}",
+    "✨ Твоя праздничная пара — {recipient}",
+    "🔐 Твой секретный получатель: {recipient}",
+    "📦 Подарок отправится к игроку {recipient}",
+    "💡 Тебе нужно удивить {recipient}",
+    "📜 Волшебный список выбрал: {recipient}",
+    "🎄 Твой рождественский адресат — {recipient}",
+    "🎨 Пора включать фантазию для {recipient}",
+    "🧝 Эльфы шепнули имя: {recipient}",
+    "🏆 Сегодня ты главный даритель для {recipient}",
+    "🗺️ Подарочный маршрут построен: к {recipient}",
+    "🎁 Твой подарок ждёт встречи с {recipient}",
+    "🤫 Секрет раскрыт только для тебя: {recipient}",
+    "❤️ В этом году ты радуешь {recipient}",
+    "🎀 Твой праздничный сюрприз получит {recipient}",
+    "✨ Мишура указала на игрока: {recipient}",
+    "😊 Твоя задача — подарить радость {recipient}",
+    "🎲 Подарочная судьба отправила тебя к {recipient}",
+    "🤐 Только тсс… ты даришь подарок игроку {recipient}",
+    "🎅 Санта доверяет тебе подарок для {recipient}",
+    "🚀 Миссия начинается. Подарок получит {recipient}",
+    "🎁 Пора тайно порадовать {recipient}",
+]
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 
@@ -400,8 +432,8 @@ async def my_gift(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("🎅 Ты есть в списке, но пары ещё не составлены.")
         return
     await update.message.reply_text(
-        f"🎁 Ты есть в списке участников!\n\n"
-        f"Ты даришь подарок: {display(assignment['recipient'])}\n\n"
+        f"🎅 Хо-хо-хо! Я Санта-Клаус!\n\n"
+        f"{random.choice(GIFT_PHRASES).format(recipient=display(assignment['recipient']))}\n\n"
         "🤫 Никому не показывай этот секрет!"
     )
 
