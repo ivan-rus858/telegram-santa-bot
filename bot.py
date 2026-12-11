@@ -131,6 +131,20 @@ def assignment_text(assignments: list[dict[str, dict[str, str]]]) -> str:
     return "\n".join(f"🎁 {i}. {display(a['giver'])} дарит {display(a['recipient'])}" for i, a in enumerate(assignments, 1))
 
 
+def assignment_overview(assignments: list[dict[str, dict[str, str]]]) -> str:
+    incoming = {a["recipient"]["username"].lstrip("@").casefold(): a["giver"] for a in assignments}
+    rows = []
+    for a in assignments:
+        giver = a["giver"]
+        recipient = a["recipient"]
+        who_gives_giver = incoming.get(giver["username"].lstrip("@").casefold())
+        rows.append(
+            f"🎁 {display(giver)} дарит {display(recipient)}\n"
+            f"📥 {display(giver)} получает подарок от {display(who_gives_giver) if who_gives_giver else 'не назначено'}"
+        )
+    return "\n\n".join(rows) if rows else "📭 Назначения ещё не созданы."
+
+
 def create_assignments(participants: list[dict[str, str]]) -> list[dict[str, dict[str, str]]]:
     """Сохраняет ручные назначения и случайно распределяет остальных без самоподарков."""
     fixed = load_assignments()
@@ -509,7 +523,7 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         participants = load_participants()
         try:
             assignments = load_assignments() or create_assignments(participants)
-            await query.message.reply_text("🎁 Итоговый список: кто кому дарит\n\n" + assignment_text(assignments))
+            await query.message.reply_text("🎁 Полный список подарков:\n\n" + assignment_overview(assignments))
         except ValueError as exc:
             await query.message.reply_text(f"⚠️ {exc}")
     elif query.data == "admin_shuffle":
