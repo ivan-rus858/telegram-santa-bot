@@ -71,7 +71,15 @@ def load_participants() -> list[dict[str, str]]:
         return []
     try:
         data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
+        if not isinstance(data, list):
+            return []
+        unique, seen = [], set()
+        for person in data:
+            username = str(person.get("username", "")).lstrip("@").casefold()
+            if username and username not in seen:
+                unique.append(person)
+                seen.add(username)
+        return unique
     except (OSError, json.JSONDecodeError):
         logging.exception("Не удалось прочитать %s", DATA_FILE)
         return []
@@ -278,17 +286,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
     await update.message.reply_text(text)
     if update.effective_chat.type == "private":
-        if is_admin(update):
-            await admin_overview_command(update, context)
-        else:
-            await my_gift(update, context)
+        await my_gift(update, context)
 
 
 async def add_participants(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not allowed_thread(update):
         return
     participants = load_participants()
-    existing = {(p["nickname"].casefold(), p["username"].casefold()) for p in participants}
+    existing = {p["username"].lstrip("@").casefold() for p in participants}
     added, errors, duplicates = [], [], []
 
     for raw_line in update.message.text.splitlines():
@@ -300,7 +305,7 @@ async def add_participants(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             errors.append(line)
             continue
         nickname, username = parsed
-        key = (nickname.casefold(), username.casefold())
+        key = username.lstrip("@").casefold()
         if key in existing:
             duplicates.append(line)
             continue
