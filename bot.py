@@ -6,8 +6,10 @@ import os
 import random
 import re
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.error import BadRequest, Forbidden
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 
@@ -66,6 +68,41 @@ def load_env_file() -> None:
             os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
+USERNAME_PATTERN = r"[A-Za-z0-9_]{3,32}"
+LEGACY_PLAYER_ROW = re.compile(
+    rf"@?({USERNAME_PATTERN})\s+дарит\s+(.+?),\s*@?({USERNAME_PATTERN})",
+    re.IGNORECASE,
+)
+
+
+def username_key(value: str) -> str:
+    username = value.strip().removeprefix("@")
+    return username.casefold() if re.fullmatch(USERNAME_PATTERN, username) else ""
+
+
+def stored_username(person: object) -> str:
+    if isinstance(person, dict) and isinstance(person.get("username"), str):
+        return username_key(person["username"])
+    return ""
+
+
+def legacy_username_match(value: str) -> re.Match | None:
+    return LEGACY_PLAYER_ROW.fullmatch(value.strip().rstrip("\\").rstrip())
+
+
+def legacy_player_row(person: dict[str, str]) -> list[dict[str, str]]:
+    # Старые импорты разбивали всю строку «кто кому дарит» по первой запятой.
+    match = legacy_username_match(person["username"])
+    if not match:
+        return []
+    giver, recipient_name, recipient = match.groups()
+    giver_name = re.sub(r"^\s*🎁?\s*\d+\.\s*", "", person["nickname"]).strip()
+    return [
+        {"nickname": giver_name or giver, "username": "@" + giver},
+        {"nickname": recipient_name.strip() or recipient, "username": "@" + recipient},
+    ]
+
+
 def load_participants() -> list[dict[str, str]]:
     if not DATA_FILE.exists():
         return []
@@ -73,22 +110,40 @@ def load_participants() -> list[dict[str, str]]:
         data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
         if not isinstance(data, list):
             return []
-        unique, seen = [], set()
+        players = {}
+        legacy_players = []
         for person in data:
-            username = str(person.get("username", "")).lstrip("@").casefold()
-            if username and username not in seen:
-                unique.append(person)
-                seen.add(username)
-        return unique
+            if not isinstance(person, dict) or not all(
+                isinstance(person.get(field), str) for field in ("username", "nickname")
+            ):
+                continue
+            username = username_key(person["username"])
+            if username:
+                players.setdefault(username, {**person, "username": person["username"].strip()})
+            else:
+                legacy_players.extend(legacy_player_row(person))
+        for person in legacy_players:
+            players.setdefault(username_key(person["username"]), person)
+        return list(players.values())
     except (OSError, json.JSONDecodeError):
         logging.exception("Не удалось прочитать %s", DATA_FILE)
         return []
 
 
+def write_player_data(path: Path, data: list) -> None:
+    temp_path = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+            temp_path = Path(tmp.name)
+            json.dump(data, tmp, ensure_ascii=False, indent=2)
+        temp_path.replace(path)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+
 def save_participants(participants: list[dict[str, str]]) -> None:
-    DATA_FILE.write_text(
-        json.dumps(participants, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    write_player_data(DATA_FILE, participants)
 
 
 def load_admins() -> list[str]:
@@ -116,7 +171,7 @@ def load_pairs() -> list[list[dict[str, str]]]:
 
 
 def save_pairs(pairs: list[list[dict[str, str]]]) -> None:
-    PAIRS_FILE.write_text(json.dumps(pairs, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_player_data(PAIRS_FILE, pairs)
 
 
 def load_assignments() -> list[dict[str, dict[str, str]]]:
@@ -130,7 +185,20 @@ def load_assignments() -> list[dict[str, dict[str, str]]]:
 
 
 def save_assignments(assignments: list[dict[str, dict[str, str]]]) -> None:
-    ASSIGNMENTS_FILE.write_text(json.dumps(assignments, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_player_data(ASSIGNMENTS_FILE, assignments)
+
+
+def active_assignments(participants: list[dict[str, str]]) -> list[dict[str, dict[str, str]]]:
+    players = {username_key(person["username"]): person for person in participants}
+    active = []
+    for assignment in load_assignments():
+        if not isinstance(assignment, dict):
+            continue
+        giver = players.get(stored_username(assignment.get("giver")))
+        recipient = players.get(stored_username(assignment.get("recipient")))
+        if giver and recipient and giver != recipient:
+            active.append({**assignment, "giver": giver, "recipient": recipient})
+    return active
 
 
 def assignment_text(assignments: list[dict[str, dict[str, str]]]) -> str:
@@ -139,42 +207,42 @@ def assignment_text(assignments: list[dict[str, dict[str, str]]]) -> str:
     return "\n".join(f"🎁 {i}. {display(a['giver'])} дарит {display(a['recipient'])}" for i, a in enumerate(assignments, 1))
 
 
-def assignment_overview(assignments: list[dict[str, dict[str, str]]]) -> str:
-    incoming = {a["recipient"]["username"].lstrip("@").casefold(): a["giver"] for a in assignments}
+def assignment_overview(participants: list[dict[str, str]]) -> str:
+    assignments = active_assignments(participants)
+    outgoing = {username_key(a["giver"]["username"]): a["recipient"] for a in assignments}
+    incoming = {username_key(a["recipient"]["username"]): a["giver"] for a in assignments}
     rows = []
-    for a in assignments:
-        giver = a["giver"]
-        recipient = a["recipient"]
-        who_gives_giver = incoming.get(giver["username"].lstrip("@").casefold())
+    for player in participants:
+        username = username_key(player["username"])
+        recipient = outgoing.get(username)
+        giver = incoming.get(username)
         rows.append(
-            f"🎁 {display(giver)} дарит {display(recipient)}\n"
-            f"📥 {display(giver)} получает подарок от {display(who_gives_giver) if who_gives_giver else 'не назначено'}"
+            f"👤 {display(player)}\n"
+            f"🎁 Кому дарит: {display(recipient) if recipient else 'не назначено'}\n"
+            f"📥 Кто дарит: {display(giver) if giver else 'не назначено'}"
         )
-    return "\n\n".join(rows) if rows else "📭 Назначения ещё не созданы."
+    return "\n\n".join(rows) if rows else "📭 Список игроков пуст."
 
 
-async def send_long_message(target, text: str) -> None:
+async def send_long_message(send, text: str) -> None:
     """Telegram ограничивает одно сообщение 4096 символами."""
-    limit = 3800
+    limit = 2000
     while text:
         if len(text) <= limit:
-            await target.reply_text(text)
+            await send(text)
             break
         cut = text.rfind("\n\n", 0, limit)
         if cut < 1:
             cut = text.rfind("\n", 0, limit)
         if cut < 1:
             cut = limit
-        await target.reply_text(text[:cut])
+        await send(text[:cut])
         text = text[cut:].lstrip()
 
 
 def create_assignments(participants: list[dict[str, str]]) -> list[dict[str, dict[str, str]]]:
     """Сохраняет ручные назначения и случайно распределяет остальных без самоподарков."""
-    fixed = load_assignments()
-    by_user = {p["username"].lstrip("@").casefold(): p for p in participants}
-    valid_fixed = [a for a in fixed if a.get("giver", {}).get("username", "").lstrip("@").casefold() in by_user
-                   and a.get("recipient", {}).get("username", "").lstrip("@").casefold() in by_user]
+    valid_fixed = active_assignments(participants)
     fixed_givers = {a["giver"]["username"].lstrip("@").casefold() for a in valid_fixed}
     fixed_recipients = {a["recipient"]["username"].lstrip("@").casefold() for a in valid_fixed}
     free_givers = [p for p in participants if p["username"].lstrip("@").casefold() not in fixed_givers]
@@ -264,12 +332,54 @@ def display(person: dict[str, str]) -> str:
     return f"{person['nickname']}, {person['username']}"
 
 
-def contains_username(person: dict[str, str], username: str) -> bool:
-    target = username.lstrip("@").casefold()
-    return target in str(person.get("username", "")).lstrip("@").casefold() or target in str(person.get("nickname", "")).casefold()
+def matches_removed_player(person: object, usernames: set[str]) -> bool:
+    if not isinstance(person, dict) or not isinstance(person.get("username"), str):
+        return False
+    username = stored_username(person)
+    if username:
+        return username in usernames
+    legacy = legacy_username_match(person["username"])
+    return bool(legacy and {username_key(legacy[1]), username_key(legacy[3])} & usernames)
+
+
+def remove_players(usernames: set[str]) -> tuple[int, int]:
+    participants = load_participants()
+    remaining = [person for person in participants if stored_username(person) not in usernames]
+    assignments = load_assignments()
+    kept_assignments = [
+        row for row in assignments
+        if not isinstance(row, dict) or not any(
+            matches_removed_player(row.get(role), usernames) for role in ("giver", "recipient")
+        )
+    ]
+    pairs = load_pairs()
+    kept_pairs = [
+        pair for pair in pairs
+        if not isinstance(pair, list) or not any(matches_removed_player(person, usernames) for person in pair)
+    ]
+    removed = len(participants) - len(remaining)
+    if removed:
+        save_participants(remaining)
+    if kept_assignments != assignments:
+        save_assignments(kept_assignments)
+    if kept_pairs != pairs:
+        save_pairs(kept_pairs)
+    cleaned = len(assignments) - len(kept_assignments) + len(pairs) - len(kept_pairs)
+    return removed, cleaned
+
+
+def removal_message(removed: int, cleaned: int) -> str:
+    if removed:
+        return f"🗑 Удалено игроков: {removed}"
+    if cleaned:
+        return "🧹 Удалены старые записи о подарках этого игрока."
+    return "⚠️ Игрок уже удалён или такого @username нет в списке."
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_chat.type == "private":
+        await my_gift(update, context)
+        return
     if not allowed_thread(update):
         return
     if is_admin(update):
@@ -290,8 +400,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "🤫 Остальные кнопки спрятаны в мешке Санты!"
         )
     await update.message.reply_text(text)
-    if update.effective_chat.type == "private":
-        await my_gift(update, context)
 
 
 async def add_participants(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -394,22 +502,17 @@ async def add_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
 async def remove_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not allowed_thread(update):
+        return
     if not is_admin(update):
         await update.message.reply_text("🎅 Удалять игроков может только администратор.")
         return
     raw = update.message.text[2:].strip()
-    usernames = [x.lstrip("@") for x in re.findall(r"@?[A-Za-z0-9_]{3,32}", raw)]
-    if not usernames:
+    usernames = {username_key(token) for token in raw.split()}
+    if not usernames or "" in usernames:
         await update.message.reply_text("🗑 Формат: /- @username")
         return
-    remove_set = {x.casefold() for x in usernames}
-    participants = load_participants()
-    remaining = [p for p in participants if not any(contains_username(p, username) for username in remove_set)]
-    removed = len(participants) - len(remaining)
-    save_participants(remaining)
-    save_assignments([a for a in load_assignments() if a["giver"]["username"].lstrip("@").casefold() not in remove_set and a["recipient"]["username"].lstrip("@").casefold() not in remove_set])
-    save_pairs([pair for pair in load_pairs() if all(x["username"].lstrip("@").casefold() not in remove_set for x in pair)])
-    await update.message.reply_text(f"🗑 Удалено игроков: {removed}")
+    await update.message.reply_text(removal_message(*remove_players(usernames)))
 
 
 async def list_participants(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -479,24 +582,20 @@ async def my_gift(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_chat.type != "private":
         await update.message.reply_text("🎁 Напиши мне эту команду в личных сообщениях: /mygift")
         return
-    username = (update.effective_user.username or "").lstrip("@").casefold()
+    username = username_key(update.effective_user.username or "")
     if not username:
         await update.message.reply_text("⚠️ У тебя нет username в Telegram. Установи его и повтори команду.")
         return
     participants = load_participants()
-    person = next((p for p in participants if p["username"].lstrip("@").casefold() == username), None)
-    if not person:
+    if not any(stored_username(person) == username for person in participants):
         await update.message.reply_text("🎄 Тебя пока нет в списке участников. Попроси администратора добавить тебя.")
         return
-    try:
-        # Каждый новый игрок добавляется в жеребьёвку, а ручные назначения сохраняются.
-        assignments = create_assignments(participants)
-    except ValueError as exc:
-        await update.message.reply_text(f"⚠️ {exc}")
-        return
-    assignment = next((a for a in assignments if a.get("giver", {}).get("username", "").lstrip("@").casefold() == username), None)
-    if not assignment:
-        await update.message.reply_text("🎅 Ты есть в списке, но пары ещё не составлены.")
+    assignment = next(
+        (row for row in active_assignments(participants) if stored_username(row["giver"]) == username),
+        None,
+    )
+    if assignment is None:
+        await update.message.reply_text("🎅 Ты участвуешь! Санта пока не назначил тебе получателя.")
         return
     await update.message.reply_text(
         f"🎅 Хо-хо-хо! Я Санта-Клаус!\n\n"
@@ -528,12 +627,14 @@ async def admin_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
-    await query.answer()
     if query.data != "admin_bind" and not allowed_thread(update):
+        await query.answer()
         return
     if not is_admin(update):
-        await query.edit_message_text("⛔ Доступ запрещён.")
+        await query.answer("⛔ Доступ запрещён.", show_alert=True)
         return
+    if not query.data.startswith("admin_remove_user:"):
+        await query.answer()
     if query.data == "admin_add":
         context.user_data["waiting_admin_username"] = True
         await query.message.reply_text("Отправь username нового администратора, например: @username")
@@ -568,12 +669,7 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         text = "📢 Список игроков в группе:\n" + ("\n".join(f"{i}. {display(p)}" for i, p in enumerate(participants, 1)) if participants else "список пуст")
         await query.message.reply_text(text)
     elif query.data in {"admin_pairs", "admin_overview"}:
-        participants = load_participants()
-        try:
-            assignments = load_assignments() or create_assignments(participants)
-            await send_long_message(query.message, "🎁 Полный список подарков:\n\n" + assignment_overview(assignments))
-        except ValueError as exc:
-            await query.message.reply_text(f"⚠️ {exc}")
+        await send_admin_overview(update, context)
     elif query.data == "admin_shuffle":
         participants = load_participants()
         if len(participants) < 2:
@@ -591,16 +687,13 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         text, keyboard = players_keyboard(0, remove_mode=True)
         await query.message.reply_text(text, reply_markup=keyboard)
     elif query.data.startswith("admin_remove_user:"):
-        username = query.data.split(":", 1)[1].casefold()
-        participants = load_participants()
-        remaining = [p for p in participants if p["username"].lstrip("@").casefold() != username]
-        if len(remaining) == len(participants):
-            await query.answer("Участник уже удалён", show_alert=True)
-        else:
-            save_participants(remaining)
-            save_assignments([a for a in load_assignments() if all(x["username"].lstrip("@").casefold() != username for x in (a["giver"], a["recipient"]))])
-            save_pairs([pair for pair in load_pairs() if all(x["username"].lstrip("@").casefold() != username for x in pair)])
-            await query.answer("Участник удалён")
+        username = username_key(query.data.split(":", 1)[1])
+        if not username:
+            await query.answer("Обнови меню командой /admin.", show_alert=True)
+            return
+        removed, cleaned = remove_players({username})
+        await query.answer(removal_message(removed, cleaned))
+        if removed:
             text, keyboard = players_keyboard(0, remove_mode=True)
             await query.edit_message_text(text, reply_markup=keyboard)
     elif query.data == "admin_back":
@@ -611,29 +704,41 @@ async def admin_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def admin_overview_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not allowed_thread(update):
+        return
     if not is_admin(update):
         await update.message.reply_text("⛔ Эта команда доступна только администратору.")
         return
-    participants = load_participants()
+    await send_admin_overview(update, context)
+
+
+async def send_admin_overview(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    text = "🎁 Полный список подарков:\n\n" + assignment_overview(load_participants())
+    if update.effective_chat.type == "private":
+        await send_long_message(message.reply_text, text)
+        return
+
     try:
-        assignments = create_assignments(participants)
-        await send_long_message(update.message, "🎁 Полный список подарков:\n\n" + assignment_overview(assignments))
-    except ValueError as exc:
-        await update.message.reply_text(f"⚠️ {exc}")
+        await send_long_message(
+            lambda part: context.bot.send_message(chat_id=update.effective_user.id, text=part),
+            text,
+        )
+    except (Forbidden, BadRequest):
+        await message.reply_text("🔒 Открой личку с ботом, нажми /start и отправь /who.")
+    else:
+        await message.reply_text("🔒 Полный список отправлен тебе в личку.")
 
 
 async def route_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if context.user_data.pop("waiting_remove_participant", False):
-        username = update.message.text.strip().lstrip("@").casefold()
-        participants = load_participants()
-        remaining = [p for p in participants if not contains_username(p, username)]
-        if len(remaining) == len(participants):
-            await update.message.reply_text("⚠️ Участник с таким username не найден.")
-        else:
-            save_participants(remaining)
-            save_assignments([a for a in load_assignments() if all(x["username"].lstrip("@").casefold() != username for x in (a["giver"], a["recipient"]))])
-            save_pairs([pair for pair in load_pairs() if all(x["username"].lstrip("@").casefold() != username for x in pair)])
-            await update.message.reply_text(f"✅ Участник @{username} удалён из списка.")
+        if not allowed_thread(update) or not is_admin(update):
+            return
+        username = username_key(update.message.text)
+        if not username:
+            await update.message.reply_text("🗑 Формат: /- @username")
+            return
+        await update.message.reply_text(removal_message(*remove_players({username})))
         return
     if context.user_data.pop("waiting_pair_edit", False):
         parts = [x.strip() for x in update.message.text.replace("↔", "|").split("|")]
@@ -695,4 +800,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
